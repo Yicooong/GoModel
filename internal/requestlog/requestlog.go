@@ -108,6 +108,7 @@ type LogEntry struct {
 	// written: the response and stream phases finish after the handler
 	// returned (see EnrichEntryWithGuardrailOutcomes).
 	guardrailOutcomes func() []GuardrailOutcomeSnapshot
+	enqueuedAt        time.Time
 
 	// ID is a unique identifier for this log entry (UUID)
 	ID string `json:"id" bson:"_id"`

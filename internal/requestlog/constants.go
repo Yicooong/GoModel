@@ -12,6 +12,9 @@ const (
 	// Used by the stream observer to limit reconstructed response body size.
 	MaxContentCapture = 1024 * 1024
 
+	// DefaultBufferSize is the default capacity of the logger channel in entries.
+	DefaultBufferSize = 1000
+
 	// DefaultBatchFlushThreshold is the default number of entries that triggers an immediate flush.
 	DefaultBatchFlushThreshold = 100
 

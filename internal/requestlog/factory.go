@@ -38,6 +38,10 @@ func New(ctx context.Context, cfg *config.Config, store storage.Storage) (*Resul
 	if cfg == nil {
 		return nil, fmt.Errorf("config is required")
 	}
+	loggerCfg := buildLoggerConfig(cfg.Logging)
+	// Queue capacity is process configuration, so it is reported once at
+	// startup rather than by each Logger instance.
+	requestLogQueueCapacityEntries.Set(float64(loggerCfg.BufferSize))
 	if !cfg.Logging.Enabled {
 		return &Result{Logger: &NoopLogger{}}, nil
 	}
@@ -49,7 +53,7 @@ func New(ctx context.Context, cfg *config.Config, store storage.Storage) (*Resul
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Logger: NewLogger(logStore, buildLoggerConfig(cfg.Logging))}, nil
+	return &Result{Logger: NewLogger(logStore, loggerCfg)}, nil
 }
 
 // createLogStore creates the appropriate LogStore for the given storage backend.
@@ -85,7 +89,7 @@ func buildLoggerConfig(logCfg config.LogConfig) Config {
 
 	// Apply defaults
 	if cfg.BufferSize <= 0 {
-		cfg.BufferSize = 1000
+		cfg.BufferSize = DefaultBufferSize
 	}
 	if cfg.FlushInterval <= 0 {
 		cfg.FlushInterval = 5 * time.Second
