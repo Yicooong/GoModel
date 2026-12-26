@@ -13,7 +13,7 @@ import (
 
 // Logger provides async buffered logging with batch writes.
 // It collects log entries in a channel and flushes them to storage
-// either when the buffer is full or at regular intervals.
+// either when the batch reaches its threshold or at regular intervals.
 type Logger struct {
 	store         LogStore
 	config        Config
@@ -38,6 +38,12 @@ func NewLogger(store LogStore, cfg Config) *Logger {
 	}
 	if cfg.FlushInterval <= 0 {
 		cfg.FlushInterval = 5 * time.Second
+	}
+	if cfg.BatchFlushThreshold <= 0 {
+		cfg.BatchFlushThreshold = DefaultBatchFlushThreshold
+	}
+	if cfg.BatchWriteTimeout <= 0 {
+		cfg.BatchWriteTimeout = DefaultBatchWriteTimeout
 	}
 
 	l := &Logger{
@@ -171,23 +177,23 @@ func (l *Logger) flushLoop() {
 	ticker := time.NewTicker(l.flushInterval)
 	defer ticker.Stop()
 
-	batch := make([]*LogEntry, 0, BatchFlushThreshold)
+	batch := make([]*LogEntry, 0, l.config.BatchFlushThreshold)
 
 	for {
 		select {
 		case entry := <-l.buffer:
 			batch = append(batch, entry)
 			// Flush when batch reaches threshold
-			if len(batch) >= BatchFlushThreshold {
+			if len(batch) >= l.config.BatchFlushThreshold {
 				l.flushBatch(batch)
-				batch = make([]*LogEntry, 0, BatchFlushThreshold)
+				batch = make([]*LogEntry, 0, l.config.BatchFlushThreshold)
 			}
 
 		case <-ticker.C:
 			// Periodic flush
 			if len(batch) > 0 {
 				l.flushBatch(batch)
-				batch = make([]*LogEntry, 0, BatchFlushThreshold)
+				batch = make([]*LogEntry, 0, l.config.BatchFlushThreshold)
 			}
 
 		case <-l.done:
@@ -225,7 +231,11 @@ func (l *Logger) flushBatch(batch []*LogEntry) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	timeout := l.config.BatchWriteTimeout
+	if timeout <= 0 {
+		timeout = DefaultBatchWriteTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	// The batch is one write, so all of it carries one stamp. Other replicas

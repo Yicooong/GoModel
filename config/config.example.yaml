@@ -323,6 +323,8 @@ logging:
   log_headers: true
   buffer_size: 1000
   flush_interval: 5 # seconds
+  batch_flush_threshold: 100 # entries per batch; non-positive values use the default
+  batch_write_timeout: 30 # seconds per batch write; non-positive values use the default
   retention_days: 30 # 0 = keep forever
   only_model_interactions: true
 

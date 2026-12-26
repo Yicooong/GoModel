@@ -209,6 +209,8 @@ func buildDefaultConfig() *Config {
 			LogHeaders:            true,
 			BufferSize:            1000,
 			FlushInterval:         5,
+			BatchFlushThreshold:   100,
+			BatchWriteTimeout:     30,
 			RetentionDays:         30,
 			OnlyModelInteractions: true,
 		},

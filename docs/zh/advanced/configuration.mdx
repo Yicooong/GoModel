@@ -246,6 +246,8 @@ server:
 | `LOGGING_ONLY_MODEL_INTERACTIONS` | 仅记录 AI 模型端点                | `true`  |
 | `LOGGING_BUFFER_SIZE`             | 刷写前的内存缓冲区大小              | `1000`  |
 | `LOGGING_FLUSH_INTERVAL`          | 刷写间隔（秒）                  | `5`     |
+| `LOGGING_BATCH_FLUSH_THRESHOLD`   | 触发立即批量写入的日志条数       | `100`   |
+| `LOGGING_BATCH_WRITE_TIMEOUT`     | 单批写入超时时间（秒）           | `30`    |
 | `LOGGING_RETENTION_DAYS`          | N 天后自动删除（0 = 永久保留）     | `30`    |
 
 请求日志条目记录网关解析出的客户端地址。在反向代理之后，除非您在 `SERVER_TRUSTED_PROXIES` 中列出代理所在网络，否则记录的是代理地址。请参阅[代理后的客户端地址](#代理后的客户端地址)。

@@ -14,6 +14,12 @@
 /tests/integration/.cache/*
 !/tests/integration/.cache/.gitkeep
 
+# Local Go test toolchains and caches
+/.tmp-go-toolchain/
+/.tmp-gopath/
+/.tmp-gocache/
+/.worktrees/gomodel-test-cache/
+
 # Data (runtime-created by SQLite storage)
 /data/
 

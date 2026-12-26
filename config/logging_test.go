@@ -3,6 +3,7 @@ package config
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -70,5 +71,25 @@ func TestLoadEmbeddingBodyLoggingEnv(t *testing.T) {
 		result, err = Load()
 		require.NoError(t, err)
 		require.False(t, result.Config.Logging.LogEmbeddingBodies)
+	})
+}
+
+func TestLoadBatchLoggingConfig(t *testing.T) {
+	clearAllConfigEnvVars(t)
+
+	withTempDir(t, func(dir string) {
+		result := loadConfigYAML(t, dir, `logging:
+  batch_flush_threshold: 250
+  batch_write_timeout: 45
+`)
+		assert.Equal(t, 250, result.Config.Logging.BatchFlushThreshold)
+		assert.Equal(t, 45, result.Config.Logging.BatchWriteTimeout)
+
+		t.Setenv("LOGGING_BATCH_FLUSH_THRESHOLD", "500")
+		t.Setenv("LOGGING_BATCH_WRITE_TIMEOUT", "60")
+		result, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, 500, result.Config.Logging.BatchFlushThreshold)
+		assert.Equal(t, 60, result.Config.Logging.BatchWriteTimeout)
 	})
 }

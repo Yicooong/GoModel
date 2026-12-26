@@ -1,5 +1,7 @@
 package requestlog
 
+import "time"
+
 // Buffer and capture limits for request logging.
 const (
 	// MaxBodyCapture is the maximum size of request/response bodies to capture (1MB).
@@ -10,9 +12,11 @@ const (
 	// Used by the stream observer to limit reconstructed response body size.
 	MaxContentCapture = 1024 * 1024
 
-	// BatchFlushThreshold is the number of entries that triggers an immediate flush.
-	// When the batch reaches this size, it's written to storage without waiting for the timer.
-	BatchFlushThreshold = 100
+	// DefaultBatchFlushThreshold is the default number of entries that triggers an immediate flush.
+	DefaultBatchFlushThreshold = 100
+
+	// DefaultBatchWriteTimeout is the default timeout for writing one batch.
+	DefaultBatchWriteTimeout = 30 * time.Second
 
 	// APIKeyHashPrefixLength is the number of hex characters from SHA256 hash.
 	// 16 hex chars = 64 bits of entropy for identification without exposure.

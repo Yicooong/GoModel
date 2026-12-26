@@ -86,6 +86,14 @@ type LogConfig struct {
 	// Default: 5
 	FlushInterval int `yaml:"flush_interval" env:"LOGGING_FLUSH_INTERVAL"`
 
+	// BatchFlushThreshold is the number of entries that triggers an immediate flush.
+	// Default: 100
+	BatchFlushThreshold int `yaml:"batch_flush_threshold" env:"LOGGING_BATCH_FLUSH_THRESHOLD"`
+
+	// BatchWriteTimeout is the timeout for writing one batch (in seconds).
+	// Default: 30
+	BatchWriteTimeout int `yaml:"batch_write_timeout" env:"LOGGING_BATCH_WRITE_TIMEOUT"`
+
 	// RetentionDays is how long to keep logs (0 = forever)
 	// Default: 30
 	RetentionDays int `yaml:"retention_days" env:"LOGGING_RETENTION_DAYS"`

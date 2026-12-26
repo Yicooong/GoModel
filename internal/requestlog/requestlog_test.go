@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
 	"github.com/enterpilot/gomodel/internal/streaming"
@@ -421,6 +422,80 @@ func TestLogger(t *testing.T) {
 		// Verify entries were written
 		assert.Len(t, store.getEntries(), 5)
 	})
+}
+
+func TestBuildLoggerConfigBatchSettings(t *testing.T) {
+	cfg := buildLoggerConfig(config.LogConfig{BatchFlushThreshold: 250, BatchWriteTimeout: 45})
+	assert.Equal(t, 250, cfg.BatchFlushThreshold)
+	assert.Equal(t, 45*time.Second, cfg.BatchWriteTimeout)
+
+	for _, input := range []config.LogConfig{{}, {BatchFlushThreshold: -1, BatchWriteTimeout: -1}} {
+		cfg = buildLoggerConfig(input)
+		assert.Equal(t, DefaultBatchFlushThreshold, cfg.BatchFlushThreshold)
+		assert.Equal(t, DefaultBatchWriteTimeout, cfg.BatchWriteTimeout)
+	}
+}
+
+func TestLoggerBatchDefaults(t *testing.T) {
+	logger := NewLogger(&mockStore{}, Config{})
+	cfg := logger.Config()
+	assert.Equal(t, DefaultBatchFlushThreshold, cfg.BatchFlushThreshold)
+	assert.Equal(t, DefaultBatchWriteTimeout, cfg.BatchWriteTimeout)
+	require.NoError(t, logger.Close())
+}
+
+func TestLoggerConfiguredBatchFlushThreshold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &mockStore{}
+		logger := NewLogger(store, Config{
+			BufferSize:          10,
+			FlushInterval:       time.Hour,
+			BatchFlushThreshold: 2,
+		})
+		defer func() { require.NoError(t, logger.Close()) }()
+
+		logger.Write(&LogEntry{ID: "one"})
+		synctest.Wait()
+		assert.Empty(t, store.getEntries())
+
+		logger.Write(&LogEntry{ID: "two"})
+		synctest.Wait()
+		assert.Len(t, store.getEntries(), 2)
+	})
+}
+
+type batchDeadlineStore struct {
+	remaining time.Duration
+	err       error
+}
+
+func (s *batchDeadlineStore) WriteBatch(ctx context.Context, _ []*LogEntry) error {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		s.err = errors.New("missing batch write deadline")
+		return s.err
+	}
+	s.remaining = time.Until(deadline)
+	<-ctx.Done()
+	s.err = ctx.Err()
+	return s.err
+}
+
+func (s *batchDeadlineStore) Flush(context.Context) error { return nil }
+func (s *batchDeadlineStore) Close() error                { return nil }
+
+func TestLoggerConfiguredBatchWriteTimeout(t *testing.T) {
+	store := &batchDeadlineStore{}
+	logger := &Logger{
+		store:  store,
+		config: Config{BatchWriteTimeout: 20 * time.Millisecond},
+	}
+
+	logger.flushBatch([]*LogEntry{{ID: "one"}})
+
+	assert.ErrorIs(t, store.err, context.DeadlineExceeded)
+	assert.Greater(t, store.remaining, time.Duration(0))
+	assert.LessOrEqual(t, store.remaining, 20*time.Millisecond)
 }
 
 func TestLoggerFlushBatchPublishesFailedLiveEvent(t *testing.T) {

@@ -77,6 +77,8 @@ func buildLoggerConfig(logCfg config.LogConfig) Config {
 		LogHeaders:            logCfg.LogHeaders,
 		BufferSize:            logCfg.BufferSize,
 		FlushInterval:         time.Duration(logCfg.FlushInterval) * time.Second,
+		BatchFlushThreshold:   logCfg.BatchFlushThreshold,
+		BatchWriteTimeout:     time.Duration(logCfg.BatchWriteTimeout) * time.Second,
 		RetentionDays:         logCfg.RetentionDays,
 		OnlyModelInteractions: logCfg.OnlyModelInteractions,
 	}
@@ -87,6 +89,12 @@ func buildLoggerConfig(logCfg config.LogConfig) Config {
 	}
 	if cfg.FlushInterval <= 0 {
 		cfg.FlushInterval = 5 * time.Second
+	}
+	if cfg.BatchFlushThreshold <= 0 {
+		cfg.BatchFlushThreshold = DefaultBatchFlushThreshold
+	}
+	if cfg.BatchWriteTimeout <= 0 {
+		cfg.BatchWriteTimeout = DefaultBatchWriteTimeout
 	}
 
 	return cfg

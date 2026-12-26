@@ -624,6 +624,12 @@ type Config struct {
 	// FlushInterval is how often to flush buffered logs
 	FlushInterval time.Duration
 
+	// BatchFlushThreshold is the number of entries that triggers an immediate flush.
+	BatchFlushThreshold int
+
+	// BatchWriteTimeout is the timeout for writing one batch.
+	BatchWriteTimeout time.Duration
+
 	// RetentionDays is how long to keep logs (0 = forever)
 	RetentionDays int
 
