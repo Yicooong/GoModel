@@ -49,6 +49,8 @@ func NewLogger(store LogStore, cfg Config) *Logger {
 		writerID:      storage.WriterID(),
 	}
 
+	requestLogQueueCapacityEntries.Set(float64(cfg.BufferSize))
+
 	l.wg.Add(1)
 	go l.flushLoop()
 
@@ -65,6 +67,7 @@ func (l *Logger) Write(entry *LogEntry) {
 
 	// Check if logger is shut down to avoid sending on closed channel
 	if l.closed.Load() {
+		requestLogEntriesDropped.WithLabelValues(requestLogDropLoggerClosed).Inc()
 		return
 	}
 
@@ -74,13 +77,21 @@ func (l *Logger) Write(entry *LogEntry) {
 
 	// Double-check after registering - Close() may have set closed between first check and Add(1)
 	if l.closed.Load() {
+		requestLogEntriesDropped.WithLabelValues(requestLogDropLoggerClosed).Inc()
 		return
 	}
 
 	l.PublishLiveEvent(LiveEventRequestLogCompleted, entry)
+	entry.enqueuedAt = time.Now()
+	requestLogQueueEntries.Inc()
+	requestLogPendingEntries.Inc()
 	select {
 	case l.buffer <- entry:
+		requestLogEntriesEnqueued.Inc()
 	default:
+		requestLogQueueEntries.Dec()
+		requestLogPendingEntries.Dec()
+		requestLogEntriesDropped.WithLabelValues(requestLogDropBufferFull).Inc()
 		l.PublishLiveEvent(LiveEventRequestLogRemoved, entry)
 		// Buffer full - drop entry and log warning
 		requestID := entry.RequestID
@@ -176,6 +187,7 @@ func (l *Logger) flushLoop() {
 	for {
 		select {
 		case entry := <-l.buffer:
+			requestLogQueueEntries.Dec()
 			batch = append(batch, entry)
 			// Flush when batch reaches threshold
 			if len(batch) >= BatchFlushThreshold {
@@ -198,6 +210,7 @@ func (l *Logger) flushLoop() {
 			for {
 				select {
 				case entry := <-l.buffer:
+					requestLogQueueEntries.Dec()
 					batch = append(batch, entry)
 				default:
 					goto drainComplete
@@ -230,13 +243,27 @@ func (l *Logger) flushBatch(batch []*LogEntry) {
 
 	// The batch is one write, so all of it carries one stamp. Other replicas
 	// find it by that stamp to show it in their live log view.
-	stamp := &storage.WriteStamp{WriterID: l.writerID, WrittenAt: time.Now().UnixMicro()}
+	started := time.Now()
+	stamp := &storage.WriteStamp{WriterID: l.writerID, WrittenAt: started.UnixMicro()}
+	queuedEntries := 0
+	requestLogBatchSize.Observe(float64(len(batch)))
 	for _, entry := range batch {
 		entry.Stamp = stamp
+		if entry.enqueuedAt.IsZero() {
+			continue
+		}
+		queuedEntries++
+		requestLogQueueWaitDuration.Observe(started.Sub(entry.enqueuedAt).Seconds())
+	}
+	if queuedEntries > 0 {
+		defer requestLogPendingEntries.Sub(float64(queuedEntries))
 	}
 
+	writeStarted := time.Now()
 	err := l.store.WriteBatch(ctx, batch)
+	requestLogWriteDuration.Observe(time.Since(writeStarted).Seconds())
 	if err == nil {
+		requestLogEntriesWritten.Add(float64(len(batch)))
 		for _, entry := range batch {
 			l.PublishLiveEvent(LiveEventRequestLogFlushed, entry)
 		}
@@ -246,12 +273,15 @@ func (l *Logger) flushBatch(batch []*LogEntry) {
 	// A store that names the entries it could not write stored the rest.
 	failed, known := failedEntryIDs(err)
 	if !known {
+		requestLogEntriesDropped.WithLabelValues(requestLogDropWriteFailed).Add(float64(len(batch)))
 		slog.Error("failed to write request log batch", "error", err, "count", len(batch))
 		for _, entry := range batch {
 			l.PublishLiveEvent(LiveEventRequestLogFailed, entry)
 		}
 		return
 	}
+	requestLogEntriesWritten.Add(float64(len(batch) - len(failed)))
+	requestLogEntriesDropped.WithLabelValues(requestLogDropWriteFailed).Add(float64(len(failed)))
 	slog.Error("failed to write some request log entries",
 		"error", err,
 		"failed", len(failed),

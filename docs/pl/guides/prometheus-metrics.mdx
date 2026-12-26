@@ -342,6 +342,64 @@ nadal zwracana; psuje tylko śledzenie użycia i kosztów.
 sum(rate(gomodel_empty_responses_total[5m])) by (provider, model, reason) > 0
 ```
 
+## Monitorowanie zapisu logów żądań
+
+Logi żądań trafiają do kolejki i są zapisywane partiami. Czas oczekiwania w kolejce mierzy okres od udanego dodania do rozpoczęcia zapisu partii; czas zapisu mierzy samo wywołanie magazynu.
+
+| Metryka | Typ | Znaczenie |
+| --- | --- | --- |
+| `gomodel_request_log_queue_entries` | Gauge | Wpisy znajdujące się obecnie w kanale loggera |
+| `gomodel_request_log_queue_capacity_entries` | Gauge | Efektywna pojemność kanału z `LOGGING_BUFFER_SIZE` |
+| `gomodel_request_log_pending_entries` | Gauge | Wpisy w kolejce jeszcze nieprzetworzone, w tym kanał, bieżąca partia i trwający zapis |
+| `gomodel_request_log_entries_enqueued_total` | Counter | Wpisy poprawnie dodane do kanału |
+| `gomodel_request_log_entries_written_total` | Counter | Wpisy potwierdzone jako zapisane w magazynie |
+| `gomodel_request_log_entries_dropped_total` | Counter | Niezapisane wpisy z `reason="buffer_full"`, `"write_failed"` lub `"logger_closed"` |
+| `gomodel_request_log_write_duration_seconds` | Histogram | Czas każdego zapisu partii do magazynu |
+| `gomodel_request_log_batch_size_entries` | Histogram | Liczba wpisów w każdej zapisanej partii |
+| `gomodel_request_log_queue_wait_duration_seconds` | Histogram | Oczekiwanie wpisu od dodania do kolejki do rozpoczęcia zapisu partii |
+
+Odrzucone wpisy są liczone pojedynczo. Pokrycie zapisu wynosi `written / (written + dropped)`, więc pełny bufor, zamknięty logger i błędy zapisu zmniejszają jego wartość.
+
+```promql
+# Channel utilization
+gomodel_request_log_queue_entries
+  / gomodel_request_log_queue_capacity_entries
+
+# Total pending entries
+gomodel_request_log_pending_entries
+
+# Enqueue throughput (entries/second)
+sum(rate(gomodel_request_log_entries_enqueued_total[5m]))
+
+# Successful storage throughput (entries/second)
+sum(rate(gomodel_request_log_entries_written_total[5m]))
+
+# Dropped entries in the last 5 minutes
+sum(increase(gomodel_request_log_entries_dropped_total[5m]))
+
+# Drops by reason in the last 5 minutes
+sum(increase(gomodel_request_log_entries_dropped_total[5m])) by (reason)
+
+# Storage coverage over the last hour (0-1; multiply by 100 for percent)
+sum(increase(gomodel_request_log_entries_written_total[1h]))
+  / (
+    sum(increase(gomodel_request_log_entries_written_total[1h]))
+    + sum(increase(gomodel_request_log_entries_dropped_total[1h]))
+  )
+
+# Queue wait P95
+histogram_quantile(0.95,
+  sum(rate(gomodel_request_log_queue_wait_duration_seconds_bucket[5m])) by (le))
+
+# Storage write P95
+histogram_quantile(0.95,
+  sum(rate(gomodel_request_log_write_duration_seconds_bucket[5m])) by (le))
+
+# Average batch size
+sum(rate(gomodel_request_log_batch_size_entries_sum[5m]))
+  / sum(rate(gomodel_request_log_batch_size_entries_count[5m]))
+```
+
 ## Alerty na utracone użycie
 
 Użycie jest zapisywane w magazynie partiami. Wpisu, który nigdy nie trafi do magazynu,
