@@ -631,6 +631,9 @@ type Config struct {
 	// BatchWriteTimeout is the timeout for writing one batch.
 	BatchWriteTimeout time.Duration
 
+	// MaxSQLParams is the bind-parameter budget per SQL statement.
+	MaxSQLParams int
+
 	// RetentionDays is how long to keep logs (0 = forever)
 	RetentionDays int
 

@@ -14,7 +14,7 @@ import (
 
 func newSQLStoreForTest(t *testing.T, db sqlx.DB, retentionDays int) (*SQLStore, error) {
 	t.Helper()
-	return NewSQLStore(context.Background(), db, retentionDays)
+	return NewSQLStore(context.Background(), db, retentionDays, DefaultMaxSQLParams)
 }
 
 func TestSQLStore_WriteBatch_NullDataPreservation(t *testing.T) {
@@ -100,8 +100,8 @@ func TestSQLStore_WriteBatch_ExactBatchBoundary(t *testing.T) {
 
 		ctx := context.Background()
 
-		// Test with exactly maxEntriesPerBatch entries
-		numEntries := maxEntriesPerBatch
+		// Test with exactly entriesPerBatch(DefaultMaxSQLParams) entries
+		numEntries := entriesPerBatch(DefaultMaxSQLParams)
 		entries := make([]*LogEntry, numEntries)
 		for i := range numEntries {
 			entries[i] = &LogEntry{
@@ -118,9 +118,9 @@ func TestSQLStore_WriteBatch_ExactBatchBoundary(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, numEntries, count)
 
-		// Test with maxEntriesPerBatch + 1 entries - should require 2 batches
-		entries = make([]*LogEntry, maxEntriesPerBatch+1)
-		for i := 0; i <= maxEntriesPerBatch; i++ {
+		// Test with entriesPerBatch(DefaultMaxSQLParams) + 1 entries - should require 2 batches
+		entries = make([]*LogEntry, entriesPerBatch(DefaultMaxSQLParams)+1)
+		for i := 0; i <= entriesPerBatch(DefaultMaxSQLParams); i++ {
 			entries[i] = &LogEntry{
 				ID:             fmt.Sprintf("boundary-%03d", i),
 				Timestamp:      time.Now(),
@@ -132,7 +132,7 @@ func TestSQLStore_WriteBatch_ExactBatchBoundary(t *testing.T) {
 		err = db.QueryRow(ctx, "SELECT COUNT(*) FROM request_logs").Scan(&count)
 		require.NoError(t, err)
 
-		expectedTotal := numEntries + maxEntriesPerBatch + 1
+		expectedTotal := numEntries + entriesPerBatch(DefaultMaxSQLParams) + 1
 		assert.Equal(t, expectedTotal, count)
 	})
 }

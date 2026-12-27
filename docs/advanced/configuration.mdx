@@ -373,6 +373,7 @@ Files are retained as long as the request log entries that reference them
 | `LOGGING_FLUSH_INTERVAL`          | Flush interval in seconds                  | `5`     |
 | `LOGGING_BATCH_FLUSH_THRESHOLD`   | Entries that trigger an immediate batch write | `100`   |
 | `LOGGING_BATCH_WRITE_TIMEOUT`     | Timeout for one batch write in seconds     | `30`    |
+| `LOGGING_MAX_SQL_PARAMS`          | Bind parameters per request log SQL statement (SQLite 999, PostgreSQL up to 65535) | `999`   |
 | `LOGGING_RETENTION_DAYS`          | Auto-delete after N days (0 = forever)     | `30`    |
 
 Request log entries record the client address the gateway resolved. Behind a reverse

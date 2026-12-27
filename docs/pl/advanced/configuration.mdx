@@ -379,6 +379,7 @@ Pliki są przechowywane tak długo jak wpisy logu requestów, które się do nic
 | `LOGGING_FLUSH_INTERVAL`          | Interwał zapisu w sekundach                | `5`     |
 | `LOGGING_BATCH_FLUSH_THRESHOLD`   | Liczba wpisów uruchamiająca natychmiastowy zapis wsadowy | `100`   |
 | `LOGGING_BATCH_WRITE_TIMEOUT`     | Limit czasu jednego zapisu wsadowego w sekundach | `30`    |
+| `LOGGING_MAX_SQL_PARAMS`          | Parametry wiązania na instrukcję SQL dziennika żądań (SQLite 999, PostgreSQL do 65535) | `999`   |
 | `LOGGING_RETENTION_DAYS`          | Automatyczne usuwanie po N dniach (0 = nigdy) | `30`    |
 
 Wpisy logu requestów zapisują adres klienta ustalony przez gateway. Za reverse

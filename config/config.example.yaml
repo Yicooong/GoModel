@@ -325,6 +325,10 @@ logging:
   flush_interval: 5 # seconds
   batch_flush_threshold: 100 # entries per batch; non-positive values use the default
   batch_write_timeout: 30 # seconds per batch write; non-positive values use the default
+  # SQL bind parameters per request log statement. SQLite: keep 999 unless your build supports more.
+  # PostgreSQL: batch_flush_threshold * 25 (100 -> 2500, 800 -> 20000), up to 65535.
+  # MongoDB ignores this setting.
+  max_sql_params: 999
   retention_days: 30 # 0 = keep forever
   only_model_interactions: true
 

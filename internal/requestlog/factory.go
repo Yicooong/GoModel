@@ -49,7 +49,7 @@ func New(ctx context.Context, cfg *config.Config, store storage.Storage) (*Resul
 		return nil, fmt.Errorf("storage is required when request logging is enabled")
 	}
 
-	logStore, err := createLogStore(ctx, store, cfg.Logging.RetentionDays)
+	logStore, err := createLogStore(ctx, store, cfg.Logging.RetentionDays, loggerCfg.MaxSQLParams)
 	if err != nil {
 		return nil, err
 	}
@@ -57,11 +57,11 @@ func New(ctx context.Context, cfg *config.Config, store storage.Storage) (*Resul
 }
 
 // createLogStore creates the appropriate LogStore for the given storage backend.
-func createLogStore(ctx context.Context, store storage.Storage, retentionDays int) (LogStore, error) {
+func createLogStore(ctx context.Context, store storage.Storage, retentionDays, maxSQLParams int) (LogStore, error) {
 	return storage.ResolveSQLBackend[LogStore](
 		ctx,
 		store,
-		func(db sqlx.DB) (LogStore, error) { return NewSQLStore(ctx, db, retentionDays) },
+		func(db sqlx.DB) (LogStore, error) { return NewSQLStore(ctx, db, retentionDays, maxSQLParams) },
 		func(db *mongo.Database) (LogStore, error) { return NewMongoDBStore(db, retentionDays) },
 	)
 }
@@ -83,6 +83,7 @@ func buildLoggerConfig(logCfg config.LogConfig) Config {
 		FlushInterval:         time.Duration(logCfg.FlushInterval) * time.Second,
 		BatchFlushThreshold:   logCfg.BatchFlushThreshold,
 		BatchWriteTimeout:     time.Duration(logCfg.BatchWriteTimeout) * time.Second,
+		MaxSQLParams:          logCfg.MaxSQLParams,
 		RetentionDays:         logCfg.RetentionDays,
 		OnlyModelInteractions: logCfg.OnlyModelInteractions,
 	}
@@ -99,6 +100,12 @@ func buildLoggerConfig(logCfg config.LogConfig) Config {
 	}
 	if cfg.BatchWriteTimeout <= 0 {
 		cfg.BatchWriteTimeout = DefaultBatchWriteTimeout
+	}
+	if cfg.MaxSQLParams <= 0 {
+		cfg.MaxSQLParams = DefaultMaxSQLParams
+	}
+	if cfg.MaxSQLParams > MaxSQLParamsLimit {
+		cfg.MaxSQLParams = MaxSQLParamsLimit
 	}
 
 	return cfg

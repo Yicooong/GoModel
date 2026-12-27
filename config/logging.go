@@ -94,6 +94,12 @@ type LogConfig struct {
 	// Default: 30
 	BatchWriteTimeout int `yaml:"batch_write_timeout" env:"LOGGING_BATCH_WRITE_TIMEOUT"`
 
+	// MaxSQLParams is the bind-parameter budget per request log SQL statement.
+	// SQLite allows 999 (32766 on newer builds); PostgreSQL allows 65535.
+	// Larger values write bigger chunks per statement.
+	// Default: 999; values above 65535 are clamped.
+	MaxSQLParams int `yaml:"max_sql_params" env:"LOGGING_MAX_SQL_PARAMS"`
+
 	// RetentionDays is how long to keep logs (0 = forever)
 	// Default: 30
 	RetentionDays int `yaml:"retention_days" env:"LOGGING_RETENTION_DAYS"`

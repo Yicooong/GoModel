@@ -436,6 +436,17 @@ func TestBuildLoggerConfigBatchSettings(t *testing.T) {
 	}
 }
 
+func TestBuildLoggerConfigMaxSQLParams(t *testing.T) {
+	cfg := buildLoggerConfig(config.LogConfig{MaxSQLParams: 30000})
+	assert.Equal(t, 30000, cfg.MaxSQLParams)
+
+	for _, input := range []config.LogConfig{{}, {MaxSQLParams: -1}} {
+		assert.Equal(t, DefaultMaxSQLParams, buildLoggerConfig(input).MaxSQLParams)
+	}
+
+	assert.Equal(t, MaxSQLParamsLimit, buildLoggerConfig(config.LogConfig{MaxSQLParams: MaxSQLParamsLimit + 1}).MaxSQLParams)
+}
+
 func TestLoggerBatchDefaults(t *testing.T) {
 	logger := NewLogger(&mockStore{}, Config{})
 	cfg := logger.Config()

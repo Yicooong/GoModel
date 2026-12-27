@@ -14,19 +14,23 @@ import (
 	"github.com/enterpilot/gomodel/internal/storage/sqlx"
 )
 
-// SQLite allows 999 bindable parameters per statement
-// (SQLITE_MAX_VARIABLE_NUMBER). At 25 columns per entry that is 39 entries,
-// so larger batches are chunked. PostgreSQL's limit is far higher, but one
-// chunk size keeps the write path identical on both.
+// Bind-parameter budget per statement (Config.MaxSQLParams, default 999 for
+// SQLite; PostgreSQL allows 65535). At 25 columns per entry the default
+// writes 39 entries per chunk, so larger batches are chunked.
 const (
-	maxSQLParams       = 999
-	columnsPerEntry    = 25
-	maxEntriesPerBatch = maxSQLParams / columnsPerEntry
+	columnsPerEntry = 25
 	// Attempt rows are inserted the same way, and a failover-heavy batch can
 	// carry several per entry, so they are chunked on their own column count.
-	columnsPerAttempt   = 15
-	maxAttemptsPerBatch = maxSQLParams / columnsPerAttempt
+	columnsPerAttempt = 15
 )
+
+func entriesPerBatch(maxSQLParams int) int {
+	return max(1, maxSQLParams/columnsPerEntry)
+}
+
+func attemptsPerBatch(maxSQLParams int) int {
+	return max(1, maxSQLParams/columnsPerAttempt)
+}
 
 const (
 	requestLogTable = "request_logs"
@@ -45,12 +49,14 @@ const (
 
 // SQLStore implements LogStore for SQL databases.
 type SQLStore struct {
-	db            sqlx.DB
-	retentionDays int
-	stopCleanup   chan struct{}
-	cleanupCtx    context.Context
-	cancelCleanup context.CancelFunc
-	closeOnce     sync.Once
+	db                  sqlx.DB
+	retentionDays       int
+	maxEntriesPerBatch  int
+	maxAttemptsPerBatch int
+	stopCleanup         chan struct{}
+	cleanupCtx          context.Context
+	cancelCleanup       context.CancelFunc
+	closeOnce           sync.Once
 
 	// indexBuild tracks the background written_at and trigram search index
 	// builds, so tests can wait for them; production never blocks on them.
@@ -183,9 +189,15 @@ const attemptRowPlaceholder = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 // NewSQLStore creates a SQL request log store, creating its tables if needed and
 // starting the retention sweep when one is configured.
-func NewSQLStore(ctx context.Context, db sqlx.DB, retentionDays int) (*SQLStore, error) {
+func NewSQLStore(ctx context.Context, db sqlx.DB, retentionDays, maxSQLParams int) (*SQLStore, error) {
 	if db == nil {
 		return nil, fmt.Errorf("database connection is required")
+	}
+	if maxSQLParams <= 0 {
+		maxSQLParams = DefaultMaxSQLParams
+	}
+	if maxSQLParams > MaxSQLParamsLimit {
+		maxSQLParams = MaxSQLParamsLimit
 	}
 	// Under the lock the index builds below take: see withSchemaLock.
 	if err := withSchemaLock(ctx, db, func(session sqlx.DB) error { return ensureSQLSchema(ctx, session) }); err != nil {
@@ -194,11 +206,13 @@ func NewSQLStore(ctx context.Context, db sqlx.DB, retentionDays int) (*SQLStore,
 
 	cleanupCtx, cancelCleanup := context.WithCancel(context.Background())
 	store := &SQLStore{
-		db:            db,
-		retentionDays: retentionDays,
-		stopCleanup:   make(chan struct{}),
-		cleanupCtx:    cleanupCtx,
-		cancelCleanup: cancelCleanup,
+		db:                  db,
+		retentionDays:       retentionDays,
+		maxEntriesPerBatch:  entriesPerBatch(maxSQLParams),
+		maxAttemptsPerBatch: attemptsPerBatch(maxSQLParams),
+		stopCleanup:         make(chan struct{}),
+		cleanupCtx:          cleanupCtx,
+		cancelCleanup:       cancelCleanup,
 	}
 	// The written_at, model and trigram search indexes can take minutes to
 	// build on a large existing PostgreSQL table, so they are built off the
@@ -343,13 +357,13 @@ func (s *SQLStore) WriteBatch(ctx context.Context, entries []*LogEntry) error {
 	dialect := s.db.Dialect()
 	var failed FailedEntriesError
 
-	for i := 0; i < len(entries); i += maxEntriesPerBatch {
-		chunk := entries[i:min(i+maxEntriesPerBatch, len(entries))]
+	for i := 0; i < len(entries); i += s.maxEntriesPerBatch {
+		chunk := entries[i:min(i+s.maxEntriesPerBatch, len(entries))]
 		err := s.writeChunk(ctx, dialect, chunk)
 		if err == nil {
 			continue
 		}
-		err = fmt.Errorf("failed to insert request logs batch %d: %w", i/maxEntriesPerBatch, err)
+		err = fmt.Errorf("failed to insert request logs batch %d: %w", i/s.maxEntriesPerBatch, err)
 		if ctx.Err() != nil {
 			failed.add(entries[i:], err)
 			break
@@ -360,7 +374,7 @@ func (s *SQLStore) WriteBatch(ctx context.Context, entries []*LogEntry) error {
 		}
 		for j, entry := range chunk {
 			if ctx.Err() != nil {
-				failed.add(entries[i+j:], fmt.Errorf("failed to insert request logs batch %d: %w", i/maxEntriesPerBatch, ctx.Err()))
+				failed.add(entries[i+j:], fmt.Errorf("failed to insert request logs batch %d: %w", i/s.maxEntriesPerBatch, ctx.Err()))
 				return &failed
 			}
 			if entryErr := s.writeChunk(ctx, dialect, []*LogEntry{entry}); entryErr != nil {
@@ -387,7 +401,7 @@ func (s *SQLStore) writeChunk(ctx context.Context, dialect sqlx.Dialect, chunk [
 		if _, err := q.Exec(ctx, query, values...); err != nil {
 			return err
 		}
-		return writeAttempts(ctx, q, dialect, chunk)
+		return writeAttempts(ctx, q, dialect, chunk, s.maxAttemptsPerBatch)
 	})
 }
 
@@ -494,7 +508,7 @@ func (r attemptRef) String() string {
 // handed to the database as soon as it is full, so the transient cost stays
 // bounded by the chunk size however many attempts (and however large their
 // captured bodies) the batch carries.
-func writeAttempts(ctx context.Context, q sqlx.Querier, dialect sqlx.Dialect, entries []*LogEntry) error {
+func writeAttempts(ctx context.Context, q sqlx.Querier, dialect sqlx.Dialect, entries []*LogEntry, maxAttemptsPerBatch int) error {
 	values := make([]any, 0, maxAttemptsPerBatch*columnsPerAttempt)
 	rows := 0
 	var first, last attemptRef

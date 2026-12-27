@@ -211,6 +211,7 @@ func buildDefaultConfig() *Config {
 			FlushInterval:         5,
 			BatchFlushThreshold:   100,
 			BatchWriteTimeout:     30,
+			MaxSQLParams:          999,
 			RetentionDays:         30,
 			OnlyModelInteractions: true,
 		},

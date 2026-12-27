@@ -60,7 +60,7 @@ func TestStoreWritesTimestampsInUTC(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			sqlxtest.Run(t, func(t *testing.T, db sqlx.DB) {
-				store, err := NewSQLStore(context.Background(), db, 0)
+				store, err := NewSQLStore(context.Background(), db, 0, DefaultMaxSQLParams)
 				require.NoError(t, err)
 
 				defer store.Close()

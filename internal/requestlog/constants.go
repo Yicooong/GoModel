@@ -21,6 +21,14 @@ const (
 	// DefaultBatchWriteTimeout is the default timeout for writing one batch.
 	DefaultBatchWriteTimeout = 30 * time.Second
 
+	// DefaultMaxSQLParams is the conservative SQLite bind-parameter limit
+	// (SQLITE_MAX_VARIABLE_NUMBER), used when none is configured.
+	DefaultMaxSQLParams = 999
+
+	// MaxSQLParamsLimit is PostgreSQL's wire-protocol bind-parameter limit.
+	// Configured values above it are clamped.
+	MaxSQLParamsLimit = 65535
+
 	// APIKeyHashPrefixLength is the number of hex characters from SHA256 hash.
 	// 16 hex chars = 64 bits of entropy for identification without exposure.
 	APIKeyHashPrefixLength = 16

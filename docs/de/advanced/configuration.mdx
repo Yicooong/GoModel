@@ -404,6 +404,7 @@ entfernt.
 | `LOGGING_FLUSH_INTERVAL`          | Schreibintervall in Sekunden                  | `5`     |
 | `LOGGING_BATCH_FLUSH_THRESHOLD`   | Einträge, die einen sofortigen Batch-Schreibvorgang auslösen | `100`   |
 | `LOGGING_BATCH_WRITE_TIMEOUT`     | Timeout für einen Batch-Schreibvorgang in Sekunden | `30`    |
+| `LOGGING_MAX_SQL_PARAMS`          | Bind-Parameter pro SQL-Anweisung des Request-Logs (SQLite 999, PostgreSQL bis 65535) | `999`   |
 | `LOGGING_RETENTION_DAYS`          | Automatisches Löschen nach N Tagen (0 = nie)     | `30`    |
 
 Request-Log-Einträge enthalten die Client-Adresse, die das Gateway ermittelt hat.

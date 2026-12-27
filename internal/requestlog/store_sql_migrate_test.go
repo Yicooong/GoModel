@@ -251,7 +251,7 @@ func TestNewSQLStoreAbsorbsTablesARollbackRecreated(t *testing.T) {
 		ctx := context.Background()
 		at := time.Unix(1700000000, 0).UTC()
 
-		store, err := NewSQLStore(ctx, db, 0)
+		store, err := NewSQLStore(ctx, db, 0, DefaultMaxSQLParams)
 		require.NoError(t, err)
 		store.indexBuild.Wait()
 		kept := testLogEntry("in-both", at)
@@ -438,7 +438,7 @@ func TestNewSQLStoreAbsorbWaitsForALegacyWriter(t *testing.T) {
 
 		started := make(chan error, 1)
 		go func() {
-			store, err := NewSQLStore(ctx, db, 0)
+			store, err := NewSQLStore(ctx, db, 0, DefaultMaxSQLParams)
 			if err == nil {
 				store.indexBuild.Wait()
 				err = store.Close()

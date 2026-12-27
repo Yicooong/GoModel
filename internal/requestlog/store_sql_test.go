@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/internal/storage"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx/sqlxtest"
@@ -23,7 +24,7 @@ import (
 func runSQLStoreTest(t *testing.T, retentionDays int, body func(t *testing.T, store *SQLStore, db sqlx.DB)) {
 	t.Helper()
 	sqlxtest.Run(t, func(t *testing.T, db sqlx.DB) {
-		store, err := NewSQLStore(context.Background(), db, retentionDays)
+		store, err := NewSQLStore(context.Background(), db, retentionDays, DefaultMaxSQLParams)
 		require.NoError(t, err)
 
 		t.Cleanup(func() { _ = store.Close() })
@@ -111,7 +112,7 @@ func TestSQLStoreWriteBatchChunksBeyondParameterLimit(t *testing.T) {
 
 		// More than one chunk: SQLite rejects a statement binding over 999
 		// parameters, so the batch has to be split.
-		total := maxEntriesPerBatch*2 + 3
+		total := store.maxEntriesPerBatch*2 + 3
 		entries := make([]*LogEntry, 0, total)
 		for i := range total {
 			entries = append(entries, testLogEntry(fmt.Sprintf("log-%03d", i), now))
@@ -127,7 +128,63 @@ func TestSQLStoreWriteBatchChunksBeyondParameterLimit(t *testing.T) {
 }
 
 func TestSQLStoreParameterLimitFitsOneChunk(t *testing.T) {
-	require.LessOrEqual(t, maxEntriesPerBatch*columnsPerEntry, maxSQLParams)
+	require.LessOrEqual(t, entriesPerBatch(DefaultMaxSQLParams)*columnsPerEntry, DefaultMaxSQLParams)
+}
+
+func TestSQLStoreChunkSizesFollowMaxSQLParams(t *testing.T) {
+	assert.Equal(t, 39, entriesPerBatch(DefaultMaxSQLParams))
+	assert.Equal(t, 66, attemptsPerBatch(DefaultMaxSQLParams))
+	assert.Equal(t, 1, entriesPerBatch(1))
+	assert.Equal(t, 1, attemptsPerBatch(1))
+}
+
+func TestSQLStoreCustomMaxSQLParamsWritesMultipleChunks(t *testing.T) {
+	sqlxtest.Run(t, func(t *testing.T, db sqlx.DB) {
+		ctx := context.Background()
+		store, err := NewSQLStore(ctx, db, 0, 40)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+		require.Equal(t, 1, store.maxEntriesPerBatch)
+		require.Equal(t, 2, store.maxAttemptsPerBatch)
+
+		now := time.Unix(1700000000, 0).UTC()
+		entries := make([]*LogEntry, 0, 5)
+		for i := range 5 {
+			entries = append(entries, testLogEntry(fmt.Sprintf("log-%03d", i), now))
+		}
+		require.NoError(t, store.WriteBatch(ctx, entries))
+
+		var count int
+		require.NoError(t, db.QueryRow(ctx, `SELECT COUNT(*) FROM request_logs`).Scan(&count))
+		assert.Equal(t, 5, count)
+	})
+}
+
+func TestMaxSQLParamsEnvReachesSQLStore(t *testing.T) {
+	originalDir, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(t.TempDir()))
+	t.Cleanup(func() { _ = os.Chdir(originalDir) })
+	t.Setenv("LOGGING_ENABLED", "true")
+	t.Setenv("LOGGING_MAX_SQL_PARAMS", "20000")
+
+	loaded, err := config.Load()
+	require.NoError(t, err)
+	backend, err := storage.NewSQLite(storage.SQLiteConfig{Path: ":memory:"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = backend.Close() })
+
+	result, err := New(context.Background(), loaded.Config, backend)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = result.Close() })
+
+	logger, ok := result.Logger.(*Logger)
+	require.True(t, ok)
+	store, ok := logger.store.(*SQLStore)
+	require.True(t, ok)
+	assert.Equal(t, 20000, logger.Config().MaxSQLParams)
+	assert.Equal(t, 800, store.maxEntriesPerBatch)
+	assert.Equal(t, 1333, store.maxAttemptsPerBatch)
 }
 
 func TestSQLStoreCleanupDropsEntriesPastRetention(t *testing.T) {
@@ -164,7 +221,7 @@ func TestSQLStoreCleanupBatchesAndReclaimsSQLiteSpace(t *testing.T) {
 	require.NoError(t, err)
 
 	// Pass 0 so the background loop does not race with the controlled cleanup call below.
-	store, err := NewSQLStore(ctx, db, 0)
+	store, err := NewSQLStore(ctx, db, 0, DefaultMaxSQLParams)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	store.retentionDays = 1
@@ -238,7 +295,7 @@ func TestSQLStoreCleanupBatchesAndReclaimsSQLiteSpace(t *testing.T) {
 // waiting for a table that an index is being built on deadlocks with the build.
 func startSQLStore(t *testing.T, db sqlx.DB) {
 	t.Helper()
-	store, err := NewSQLStore(context.Background(), db, 0)
+	store, err := NewSQLStore(context.Background(), db, 0, DefaultMaxSQLParams)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	store.indexBuild.Wait()
@@ -339,7 +396,7 @@ func TestNewSQLStoreStartsReplicasTogether(t *testing.T) {
 				errs := make([]error, replicas)
 				var starting sync.WaitGroup
 				for i := range replicas {
-					starting.Go(func() { stores[i], errs[i] = NewSQLStore(ctx, db, 0) })
+					starting.Go(func() { stores[i], errs[i] = NewSQLStore(ctx, db, 0, DefaultMaxSQLParams) })
 				}
 				starting.Wait()
 				for _, store := range stores {
@@ -415,7 +472,7 @@ func TestNewSQLStoreReplacesSingleColumnRequestedModelIndex(t *testing.T) {
 			`CREATE INDEX idx_audit_requested_model ON request_logs(requested_model)`,
 		)
 		require.NoError(t, err)
-		store, err := NewSQLStore(ctx, db, 0)
+		store, err := NewSQLStore(ctx, db, 0, DefaultMaxSQLParams)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 		// PostgreSQL builds the replacements in the background, then drops the old index.
@@ -437,8 +494,8 @@ func TestSQLStoreWriteBatchChunksAttemptsBeyondParameterLimit(t *testing.T) {
 		now := time.Unix(1700000000, 0).UTC()
 
 		const attemptsPerEntry = 8
-		entryCount := (maxAttemptsPerBatch*2)/attemptsPerEntry + 1
-		require.LessOrEqual(t, entryCount, maxEntriesPerBatch, "the entries must fit one entry chunk, so attempt chunking is what is exercised")
+		entryCount := (store.maxAttemptsPerBatch*2)/attemptsPerEntry + 1
+		require.LessOrEqual(t, entryCount, store.maxEntriesPerBatch, "the entries must fit one entry chunk, so attempt chunking is what is exercised")
 
 		entries := make([]*LogEntry, 0, entryCount)
 		for i := range entryCount {
@@ -461,7 +518,7 @@ func TestSQLStoreWriteBatchChunksAttemptsBeyondParameterLimit(t *testing.T) {
 			entries = append(entries, entry)
 		}
 
-		require.Greater(t, entryCount*attemptsPerEntry, maxAttemptsPerBatch*2, "more than two attempt chunks")
+		require.Greater(t, entryCount*attemptsPerEntry, store.maxAttemptsPerBatch*2, "more than two attempt chunks")
 		require.NoError(t, store.WriteBatch(ctx, entries))
 
 		var count int
@@ -472,7 +529,7 @@ func TestSQLStoreWriteBatchChunksAttemptsBeyondParameterLimit(t *testing.T) {
 }
 
 func TestSQLStoreAttemptParameterLimitFitsOneChunk(t *testing.T) {
-	require.LessOrEqual(t, maxAttemptsPerBatch*columnsPerAttempt, maxSQLParams)
+	require.LessOrEqual(t, attemptsPerBatch(DefaultMaxSQLParams)*columnsPerAttempt, DefaultMaxSQLParams)
 }
 
 // A chunk's entries and attempts commit together: when the attempts cannot be
@@ -552,7 +609,7 @@ func TestBuildIndexConcurrentlyRebuildsInvalidIndex(t *testing.T) {
 			t.Skip("concurrent index builds are PostgreSQL only")
 		}
 		ctx := context.Background()
-		store, err := NewSQLStore(ctx, db, 0)
+		store, err := NewSQLStore(ctx, db, 0, DefaultMaxSQLParams)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 		store.indexBuild.Wait()
@@ -593,7 +650,7 @@ func TestRebuildingInterruptedIndexKeepsRequestLogsWritable(t *testing.T) {
 					t.Skip("concurrent index builds are PostgreSQL only")
 				}
 				ctx := context.Background()
-				store, err := NewSQLStore(ctx, db, 0)
+				store, err := NewSQLStore(ctx, db, 0, DefaultMaxSQLParams)
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = store.Close() })
 				store.indexBuild.Wait()

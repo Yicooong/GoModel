@@ -36,7 +36,7 @@ func runSharedStores(t *testing.T, body func(t *testing.T, stores sharedStores))
 		require.NoError(t, err)
 		body(t, sharedStores{
 			newRequestLogStore: func(t *testing.T) requestlog.LogStore {
-				store, err := requestlog.NewSQLStore(ctx, db, 0)
+				store, err := requestlog.NewSQLStore(ctx, db, 0, requestlog.DefaultMaxSQLParams)
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = store.Close() })
 				return store
