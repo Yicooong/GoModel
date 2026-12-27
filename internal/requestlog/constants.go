@@ -29,6 +29,13 @@ const (
 	// Configured values above it are clamped.
 	MaxSQLParamsLimit = 65535
 
+	// DefaultWriteWorkers is the automatic request log writer count on backends
+	// that support concurrent connections (PostgreSQL, MongoDB).
+	DefaultWriteWorkers = 4
+
+	// MaxWriteWorkers is the upper bound for configured request log writers.
+	MaxWriteWorkers = 32
+
 	// APIKeyHashPrefixLength is the number of hex characters from SHA256 hash.
 	// 16 hex chars = 64 bits of entropy for identification without exposure.
 	APIKeyHashPrefixLength = 16

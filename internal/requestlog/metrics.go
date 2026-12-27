@@ -24,6 +24,10 @@ var (
 		Name: "gomodel_request_log_pending_entries",
 		Help: "Number of queued request log entries not yet processed by a storage batch write",
 	})
+	requestLogBatchesInFlight = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "gomodel_request_log_batches_in_flight",
+		Help: "Number of request log storage batch writes currently in flight",
+	})
 	requestLogEntriesEnqueued = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "gomodel_request_log_entries_enqueued_total",
 		Help: "Total number of request log entries successfully added to the logger channel",

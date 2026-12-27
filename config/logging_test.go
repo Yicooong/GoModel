@@ -82,18 +82,22 @@ func TestLoadBatchLoggingConfig(t *testing.T) {
   batch_flush_threshold: 250
   batch_write_timeout: 45
   max_sql_params: 2000
+  write_workers: 6
 `)
 		assert.Equal(t, 250, result.Config.Logging.BatchFlushThreshold)
 		assert.Equal(t, 45, result.Config.Logging.BatchWriteTimeout)
 		assert.Equal(t, 2000, result.Config.Logging.MaxSQLParams)
+		assert.Equal(t, 6, result.Config.Logging.WriteWorkers)
 
 		t.Setenv("LOGGING_BATCH_FLUSH_THRESHOLD", "500")
 		t.Setenv("LOGGING_BATCH_WRITE_TIMEOUT", "60")
 		t.Setenv("LOGGING_MAX_SQL_PARAMS", "5000")
+		t.Setenv("LOGGING_WRITE_WORKERS", "8")
 		result, err := Load()
 		require.NoError(t, err)
 		assert.Equal(t, 500, result.Config.Logging.BatchFlushThreshold)
 		assert.Equal(t, 60, result.Config.Logging.BatchWriteTimeout)
 		assert.Equal(t, 5000, result.Config.Logging.MaxSQLParams)
+		assert.Equal(t, 8, result.Config.Logging.WriteWorkers)
 	})
 }

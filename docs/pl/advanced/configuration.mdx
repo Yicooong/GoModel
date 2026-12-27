@@ -380,6 +380,7 @@ Pliki są przechowywane tak długo jak wpisy logu requestów, które się do nic
 | `LOGGING_BATCH_FLUSH_THRESHOLD`   | Liczba wpisów uruchamiająca natychmiastowy zapis wsadowy | `100`   |
 | `LOGGING_BATCH_WRITE_TIMEOUT`     | Limit czasu jednego zapisu wsadowego w sekundach | `30`    |
 | `LOGGING_MAX_SQL_PARAMS`          | Parametry wiązania na instrukcję SQL dziennika żądań (SQLite 999, PostgreSQL do 65535) | `999`   |
+| `LOGGING_WRITE_WORKERS`           | Równoczesne zapisy wsadowe dziennika żądań (0 = automatycznie: 4 dla PostgreSQL/MongoDB, 1 dla SQLite) | `0`     |
 | `LOGGING_RETENTION_DAYS`          | Automatyczne usuwanie po N dniach (0 = nigdy) | `30`    |
 
 Wpisy logu requestów zapisują adres klienta ustalony przez gateway. Za reverse
@@ -400,6 +401,20 @@ strony. Gdy logowanie requestów jest włączone, zapisy są asynchroniczne i mo
   nadal działa, ale skanuje każdy wpis w wybranym zakresie dat. Żeby włączyć je przy
   roli z ograniczonymi uprawnieniami, uruchom raz `CREATE EXTENSION pg_trgm;` jako superuser i
   zrestartuj GoModel.
+</Note>
+
+<Note>
+  Przepustowość zapisu logu requestów zależy od kosztu każdego wiersza w bazie.
+  Przy włączonym `LOGGING_LOG_BODIES` body są zapisywane w całości, więc 500 KB
+  na wiersz przy 900 żądaniach/s to około 450 MB/s JSONB do przesłania,
+  skompresowania i zaindeksowania. `LOGGING_WRITE_WORKERS` uruchamia kilka
+  zapisów wsadowych jednocześnie (wartość powinna być mniejsza niż
+  `POSTGRES_MAX_CONNS`, domyślnie 10). W PostgreSQL warto rozważyć
+  `ALTER TABLE request_logs ALTER COLUMN data SET COMPRESSION lz4;`
+  (szybsza kompresja TOAST), `wal_compression = lz4` lub `zstd`, większe
+  `max_wal_size` i `checkpoint_timeout` oraz `synchronous_commit = off` dla
+  roli gatewaya. GoModel odtwarza indeksy logu requestów przy starcie, więc
+  samo usunięcie indeksu z bazy nie jest trwałe.
 </Note>
 
 <Tip>

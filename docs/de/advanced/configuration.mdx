@@ -405,6 +405,7 @@ entfernt.
 | `LOGGING_BATCH_FLUSH_THRESHOLD`   | Einträge, die einen sofortigen Batch-Schreibvorgang auslösen | `100`   |
 | `LOGGING_BATCH_WRITE_TIMEOUT`     | Timeout für einen Batch-Schreibvorgang in Sekunden | `30`    |
 | `LOGGING_MAX_SQL_PARAMS`          | Bind-Parameter pro SQL-Anweisung des Request-Logs (SQLite 999, PostgreSQL bis 65535) | `999`   |
+| `LOGGING_WRITE_WORKERS`           | Gleichzeitige Batch-Schreiber für Request-Logs (0 = automatisch: 4 bei PostgreSQL/MongoDB, 1 bei SQLite) | `0`     |
 | `LOGGING_RETENTION_DAYS`          | Automatisches Löschen nach N Tagen (0 = nie)     | `30`    |
 
 Request-Log-Einträge enthalten die Client-Adresse, die das Gateway ermittelt hat.
@@ -428,6 +429,21 @@ gespeicherte Logs sichtbar sind.
   Eintrag im gewählten Datumsbereich. Um sie für eine eingeschränkte Rolle zu
   aktivieren, führe einmalig `CREATE EXTENSION pg_trgm;` als Superuser aus
   und starte GoModel neu.
+</Note>
+
+<Note>
+  Der Schreibdurchsatz der Request-Logs hängt davon ab, was jede Zeile in der
+  Datenbank kostet. Mit `LOGGING_LOG_BODIES` werden Bodys vollständig
+  gespeichert; 500 KB pro Zeile bei 900 Anfragen/s bedeuten rund 450 MB/s
+  JSONB, die übertragen, komprimiert und indexiert werden müssen.
+  `LOGGING_WRITE_WORKERS` führt mehrere Batch-Schreibvorgänge gleichzeitig aus
+  (bleibe unter `POSTGRES_MAX_CONNS`, Standard 10). Auf PostgreSQL kommen in
+  Frage: `ALTER TABLE request_logs ALTER COLUMN data SET COMPRESSION lz4;`
+  (schnellere TOAST-Komprimierung), `wal_compression = lz4` oder `zstd`, ein
+  größeres `max_wal_size` und `checkpoint_timeout` sowie
+  `synchronous_commit = off` für die Rolle des Gateways. GoModel legt seine
+  Request-Log-Indizes beim Start neu an; nur ein Index zu löschen, der dann
+  nicht neu erstellt wird, bleibt nicht erhalten.
 </Note>
 
 <Tip>

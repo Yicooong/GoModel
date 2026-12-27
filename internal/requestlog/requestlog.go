@@ -634,6 +634,9 @@ type Config struct {
 	// MaxSQLParams is the bind-parameter budget per SQL statement.
 	MaxSQLParams int
 
+	// WriteWorkers is the number of concurrent batch writers.
+	WriteWorkers int
+
 	// RetentionDays is how long to keep logs (0 = forever)
 	RetentionDays int
 

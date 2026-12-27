@@ -53,7 +53,20 @@ func New(ctx context.Context, cfg *config.Config, store storage.Storage) (*Resul
 	if err != nil {
 		return nil, err
 	}
+	if loggerCfg.WriteWorkers <= 0 {
+		loggerCfg.WriteWorkers = defaultWriteWorkers(logStore)
+	}
 	return &Result{Logger: NewLogger(logStore, loggerCfg)}, nil
+}
+
+// defaultWriteWorkers returns the automatic writer count for a store. SQLite
+// has a single connection, so concurrent writers would only queue; PostgreSQL
+// and MongoDB can run several batch writes at once.
+func defaultWriteWorkers(store LogStore) int {
+	if sqlStore, ok := store.(*SQLStore); ok && sqlStore.db != nil && sqlStore.db.Dialect() == sqlx.SQLite {
+		return 1
+	}
+	return DefaultWriteWorkers
 }
 
 // createLogStore creates the appropriate LogStore for the given storage backend.
@@ -84,6 +97,7 @@ func buildLoggerConfig(logCfg config.LogConfig) Config {
 		BatchFlushThreshold:   logCfg.BatchFlushThreshold,
 		BatchWriteTimeout:     time.Duration(logCfg.BatchWriteTimeout) * time.Second,
 		MaxSQLParams:          logCfg.MaxSQLParams,
+		WriteWorkers:          logCfg.WriteWorkers,
 		RetentionDays:         logCfg.RetentionDays,
 		OnlyModelInteractions: logCfg.OnlyModelInteractions,
 	}
@@ -106,6 +120,9 @@ func buildLoggerConfig(logCfg config.LogConfig) Config {
 	}
 	if cfg.MaxSQLParams > MaxSQLParamsLimit {
 		cfg.MaxSQLParams = MaxSQLParamsLimit
+	}
+	if cfg.WriteWorkers > MaxWriteWorkers {
+		cfg.WriteWorkers = MaxWriteWorkers
 	}
 
 	return cfg

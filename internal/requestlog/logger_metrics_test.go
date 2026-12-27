@@ -41,6 +41,7 @@ func TestRequestLogMetricsRegistered(t *testing.T) {
 		"gomodel_request_log_queue_entries",
 		"gomodel_request_log_queue_capacity_entries",
 		"gomodel_request_log_pending_entries",
+		"gomodel_request_log_batches_in_flight",
 		"gomodel_request_log_entries_enqueued_total",
 		"gomodel_request_log_entries_written_total",
 		"gomodel_request_log_entries_dropped_total",
@@ -66,6 +67,7 @@ func TestRequestLogDropCountsAndCoverage(t *testing.T) {
 	logger := &Logger{
 		store:         &mockStore{},
 		buffer:        make(chan *LogEntry, 1),
+		jobs:          make(chan []*LogEntry),
 		done:          make(chan struct{}),
 		flushInterval: time.Hour,
 	}
@@ -81,6 +83,8 @@ func TestRequestLogDropCountsAndCoverage(t *testing.T) {
 	assert.InDelta(t, closedBefore+1, testutil.ToFloat64(requestLogEntriesDropped.WithLabelValues(requestLogDropLoggerClosed)), 0)
 
 	close(logger.done)
+	logger.workerWG.Add(1)
+	go logger.writeLoop()
 	logger.wg.Add(1)
 	logger.flushLoop()
 

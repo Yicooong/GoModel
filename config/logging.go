@@ -100,6 +100,11 @@ type LogConfig struct {
 	// Default: 999; values above 65535 are clamped.
 	MaxSQLParams int `yaml:"max_sql_params" env:"LOGGING_MAX_SQL_PARAMS"`
 
+	// WriteWorkers is the number of concurrent storage batch writers.
+	// Default: 0 (auto: 4 on PostgreSQL and MongoDB, 1 on SQLite); values are
+	// clamped to 1..32. Must stay below the storage connection pool size.
+	WriteWorkers int `yaml:"write_workers" env:"LOGGING_WRITE_WORKERS"`
+
 	// RetentionDays is how long to keep logs (0 = forever)
 	// Default: 30
 	RetentionDays int `yaml:"retention_days" env:"LOGGING_RETENTION_DAYS"`

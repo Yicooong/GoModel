@@ -374,6 +374,7 @@ Files are retained as long as the request log entries that reference them
 | `LOGGING_BATCH_FLUSH_THRESHOLD`   | Entries that trigger an immediate batch write | `100`   |
 | `LOGGING_BATCH_WRITE_TIMEOUT`     | Timeout for one batch write in seconds     | `30`    |
 | `LOGGING_MAX_SQL_PARAMS`          | Bind parameters per request log SQL statement (SQLite 999, PostgreSQL up to 65535) | `999`   |
+| `LOGGING_WRITE_WORKERS`           | Concurrent request log batch writers (0 = auto: 4 on PostgreSQL/MongoDB, 1 on SQLite) | `0`     |
 | `LOGGING_RETENTION_DAYS`          | Auto-delete after N days (0 = forever)     | `30`    |
 
 Request log entries record the client address the gateway resolved. Behind a reverse
@@ -394,6 +395,19 @@ to `LOGGING_FLUSH_INTERVAL` seconds to appear through the stored-log API.
   still works but scans every entry in the selected date range. To enable it on
   a restricted role, run `CREATE EXTENSION pg_trgm;` as a superuser once and
   restart GoModel.
+</Note>
+
+<Note>
+  Request log write throughput is bounded by what each row costs in the
+  database. With `LOGGING_LOG_BODIES` on, bodies are stored in full, so a
+  500 KB body at 900 requests/s means roughly 450 MB/s of JSONB to send,
+  compress and index. `LOGGING_WRITE_WORKERS` runs several batch writes at once
+  (keep it below `POSTGRES_MAX_CONNS`, default 10). On PostgreSQL, consider
+  `ALTER TABLE request_logs ALTER COLUMN data SET COMPRESSION lz4;` (faster
+  TOAST compression), `wal_compression = lz4` or `zstd`, a larger
+  `max_wal_size` and `checkpoint_timeout`, and `synchronous_commit = off` for
+  the gateway's role. GoModel recreates its request log indexes at startup, so
+  dropping an index from the database alone does not persist.
 </Note>
 
 <Tip>

@@ -18,20 +18,30 @@ type Logger struct {
 	store         LogStore
 	config        Config
 	buffer        chan *LogEntry
+	jobs          chan []*LogEntry
 	done          chan struct{}
 	wg            sync.WaitGroup
+	workerWG      sync.WaitGroup // tracks write workers; flushLoop waits on them
 	writes        sync.WaitGroup // tracks in-flight Write calls
 	flushInterval time.Duration
+	workers       int
 	closed        atomic.Bool
 	liveMu        sync.RWMutex
 	livePublisher LiveEventPublisher
 	// writerID is stamped on every entry the logger flushes; see
 	// LogEntry.Stamp.
 	writerID string
+	// dropWarn state rate-limits the buffer-full warning.
+	lastDropWarnNano atomic.Int64
+	dropsSinceWarn   atomic.Int64
 }
 
+// dropWarnInterval is the minimum time between buffer-full warnings.
+const dropWarnInterval = 5 * time.Second
+
 // NewLogger creates a new async buffered Logger.
-// The logger starts a background goroutine for flushing entries.
+// The logger starts a background goroutine for buffering entries and the
+// configured number of workers that write batches concurrently.
 func NewLogger(store LogStore, cfg Config) *Logger {
 	if cfg.BufferSize <= 0 {
 		cfg.BufferSize = DefaultBufferSize
@@ -45,16 +55,28 @@ func NewLogger(store LogStore, cfg Config) *Logger {
 	if cfg.BatchWriteTimeout <= 0 {
 		cfg.BatchWriteTimeout = DefaultBatchWriteTimeout
 	}
+	if cfg.WriteWorkers <= 0 {
+		cfg.WriteWorkers = 1
+	}
+	if cfg.WriteWorkers > MaxWriteWorkers {
+		cfg.WriteWorkers = MaxWriteWorkers
+	}
 
 	l := &Logger{
 		store:         store,
 		config:        cfg,
 		buffer:        make(chan *LogEntry, cfg.BufferSize),
+		jobs:          make(chan []*LogEntry, cfg.WriteWorkers),
 		done:          make(chan struct{}),
 		flushInterval: cfg.FlushInterval,
+		workers:       cfg.WriteWorkers,
 		writerID:      storage.WriterID(),
 	}
 
+	l.workerWG.Add(cfg.WriteWorkers)
+	for range cfg.WriteWorkers {
+		go l.writeLoop()
+	}
 	l.wg.Add(1)
 	go l.flushLoop()
 
@@ -97,16 +119,33 @@ func (l *Logger) Write(entry *LogEntry) {
 		requestLogPendingEntries.Dec()
 		requestLogEntriesDropped.WithLabelValues(requestLogDropBufferFull).Inc()
 		l.PublishLiveEvent(LiveEventRequestLogRemoved, entry)
-		// Buffer full - drop entry and log warning
-		requestID := entry.RequestID
-		if requestID == "" {
-			requestID = "unknown"
-		}
-		slog.Warn("request log buffer full, dropping entry",
-			"request_id", requestID,
-			"requested_model", entry.RequestedModel,
-		)
+		// Buffer full - drop entry and log a rate-limited warning
+		l.warnBufferFull(entry)
 	}
+}
+
+// warnBufferFull logs at most one warning per dropWarnInterval, with the
+// number of entries dropped since the previous warning.
+func (l *Logger) warnBufferFull(entry *LogEntry) {
+	l.dropsSinceWarn.Add(1)
+	now := time.Now().UnixNano()
+	last := l.lastDropWarnNano.Load()
+	if last != 0 && now-last < int64(dropWarnInterval) {
+		return
+	}
+	if !l.lastDropWarnNano.CompareAndSwap(last, now) {
+		return
+	}
+	dropped := l.dropsSinceWarn.Swap(0)
+	requestID := entry.RequestID
+	if requestID == "" {
+		requestID = "unknown"
+	}
+	slog.Warn("request log buffer full, dropping entries",
+		"dropped", dropped,
+		"request_id", requestID,
+		"requested_model", entry.RequestedModel,
+	)
 }
 
 // SetLivePublisher attaches the optional realtime dashboard publisher.
@@ -179,7 +218,9 @@ func (l *Logger) Close() error {
 	return l.store.Close()
 }
 
-// flushLoop runs in the background and periodically flushes the buffer.
+// flushLoop collects buffered entries into batches and hands them to the
+// write workers. It also owns shutdown: it drains the buffer, closes the job
+// channel and waits for the workers before flushing the store.
 func (l *Logger) flushLoop() {
 	defer l.wg.Done()
 
@@ -193,16 +234,16 @@ func (l *Logger) flushLoop() {
 		case entry := <-l.buffer:
 			requestLogQueueEntries.Dec()
 			batch = append(batch, entry)
-			// Flush when batch reaches threshold
+			// Dispatch when batch reaches threshold
 			if len(batch) >= l.config.BatchFlushThreshold {
-				l.flushBatch(batch)
+				l.dispatch(batch)
 				batch = make([]*LogEntry, 0, l.config.BatchFlushThreshold)
 			}
 
 		case <-ticker.C:
 			// Periodic flush
 			if len(batch) > 0 {
-				l.flushBatch(batch)
+				l.dispatch(batch)
 				batch = make([]*LogEntry, 0, l.config.BatchFlushThreshold)
 			}
 
@@ -221,10 +262,12 @@ func (l *Logger) flushLoop() {
 				}
 			}
 		drainComplete:
-			// Final flush
+			// Final batch
 			if len(batch) > 0 {
-				l.flushBatch(batch)
+				l.dispatch(batch)
 			}
+			close(l.jobs)
+			l.workerWG.Wait()
 			// Flush the store
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			if err := l.store.Flush(ctx); err != nil {
@@ -236,7 +279,22 @@ func (l *Logger) flushLoop() {
 	}
 }
 
-// flushBatch writes a batch of entries to the store.
+// dispatch sends one batch to the write workers. The bounded jobs channel
+// applies backpressure when every worker is busy.
+func (l *Logger) dispatch(batch []*LogEntry) {
+	l.jobs <- batch
+}
+
+// writeLoop writes batches from the jobs channel.
+func (l *Logger) writeLoop() {
+	defer l.workerWG.Done()
+	for batch := range l.jobs {
+		l.flushBatch(batch)
+	}
+}
+
+// flushBatch writes a batch of entries to the store. It may run on several
+// workers at once.
 func (l *Logger) flushBatch(batch []*LogEntry) {
 	if len(batch) == 0 {
 		return
@@ -268,7 +326,9 @@ func (l *Logger) flushBatch(batch []*LogEntry) {
 	}
 
 	writeStarted := time.Now()
+	requestLogBatchesInFlight.Inc()
 	err := l.store.WriteBatch(ctx, batch)
+	requestLogBatchesInFlight.Dec()
 	requestLogWriteDuration.Observe(time.Since(writeStarted).Seconds())
 	if err == nil {
 		requestLogEntriesWritten.Add(float64(len(batch)))

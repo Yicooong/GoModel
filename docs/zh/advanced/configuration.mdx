@@ -249,6 +249,7 @@ server:
 | `LOGGING_BATCH_FLUSH_THRESHOLD`   | 触发立即批量写入的日志条数       | `100`   |
 | `LOGGING_BATCH_WRITE_TIMEOUT`     | 单批写入超时时间（秒）           | `30`    |
 | `LOGGING_MAX_SQL_PARAMS`          | 单条请求日志 SQL 语句的参数个数上限（SQLite 为 999，PostgreSQL 最高 65535） | `999`   |
+| `LOGGING_WRITE_WORKERS`           | 并发请求日志批量写入的 worker 数（0 = 自动：PostgreSQL/MongoDB 为 4，SQLite 为 1） | `0`     |
 | `LOGGING_RETENTION_DAYS`          | N 天后自动删除（0 = 永久保留）     | `30`    |
 
 请求日志条目记录网关解析出的客户端地址。在反向代理之后，除非您在 `SERVER_TRUSTED_PROXIES` 中列出代理所在网络，否则记录的是代理地址。请参阅[代理后的客户端地址](#代理后的客户端地址)。
@@ -257,6 +258,10 @@ server:
 
 <Note>
   在 PostgreSQL 上，请求日志的全文搜索使用内置 `pg_trgm` 扩展提供的三元组（trigram）索引。如果数据库角色具有相应权限，GoModel 会在启动时安装该扩展并构建索引；否则搜索仍然可用，但会扫描所选日期范围内的每一条记录。要在受限角色上启用它，请以超级用户身份执行一次 `CREATE EXTENSION pg_trgm;`，然后重启 GoModel。
+</Note>
+
+<Note>
+  请求日志的写库吞吐取决于每一行在数据库中的写入成本。启用 `LOGGING_LOG_BODIES` 时请求体和响应体会完整保存，因此 900 请求/秒、单行约 500 KB 意味着每秒约 450 MB 的 JSONB 需要传输、压缩并维护索引。`LOGGING_WRITE_WORKERS` 可让多个批量写入同时进行（应小于 `POSTGRES_MAX_CONNS`，默认 10）。在 PostgreSQL 上可考虑执行 `ALTER TABLE request_logs ALTER COLUMN data SET COMPRESSION lz4;`（更快的 TOAST 压缩）、开启 `wal_compression`（`lz4` 或 `zstd`）、增大 `max_wal_size` 与 `checkpoint_timeout`，并为网关所用角色设置 `synchronous_commit = off`。GoModel 启动时会重建请求日志索引，仅从数据库删除索引无法持久生效。
 </Note>
 
 <Tip>
